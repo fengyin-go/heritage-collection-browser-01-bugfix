@@ -71,7 +71,9 @@ class DataFlowService:
 
 # ── 数据流处理函数 ──────────────────────────────────────────────
 
-def flow_evaluation_to_inheritor(entry: dict[str, Any]) -> dict[str, Any]:
+def flow_evaluation_to_inheritor(
+    entry: dict[str, Any], ctx: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Flow 1: 传承评估签认后，联动传承人的传承状态。
 
     当评估记录的状态变为「已签认」时：
@@ -105,7 +107,9 @@ def flow_evaluation_to_inheritor(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def flow_teaching_to_young_talent(entry: dict[str, Any]) -> dict[str, Any]:
+def flow_teaching_to_young_talent(
+    entry: dict[str, Any], ctx: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Flow 2: 传习活动创建后，实时更新青年培养的学习进度。
 
     当传习活动审核通过（状态变为「已审核」）时：
@@ -140,7 +144,9 @@ def flow_teaching_to_young_talent(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def flow_exhibition_to_media_coverage(entry: dict[str, Any]) -> dict[str, Any]:
+def flow_exhibition_to_media_coverage(
+    entry: dict[str, Any], ctx: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Flow 3: 展演审批通过后，自动创建宣传报道草稿。
 
     当展演状态变为「已批准」时：
@@ -178,34 +184,26 @@ def flow_exhibition_to_media_coverage(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def flow_skill_archive_to_digitization(entry: dict[str, Any]) -> dict[str, Any]:
-    """Flow 4: 技艺建档归档后，自动更新数字化采集的关联状态。
+def flow_skill_archive_to_digitization(
+    entry: dict[str, Any], ctx: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Flow 4: 技艺建档归档核对后，精确写入所选数字化采集单。
 
-    当技艺建档状态变为「已归档」时：
-    - 更新关联的数字化采集单的存储介质信息
-    - 标记采集单的关联状态
+    历史缺陷：按「技艺名称 ↔ 采集对象」子串双向模糊匹配，同前缀且名称仅末尾
+    多「续页」的另一张采集单也会被改写，造成归档对象与采集位置串单。
+
+    现改为由 archive_link 编排：只按稳定编号（建档编号 AR-xx / 采集编号 G-xx）
+    绑定请求中显式选择的那一条采集；同一 建档×采集 关联幂等只记一次；
+    未完成内容核对的资料不得写入已归档位置。
     """
-    digit_rows = store.rows("digitization")
-    affected: list[int] = []
-    skill_name = entry.get("技艺名称", "")
-    storage_medium = entry.get("存储介质", "")
+    from app.services.archive_link import apply_archive_verification
 
-    for row in digit_rows:
-        target = row.get("采集对象", "")
-        if skill_name and target and (skill_name in target or target in skill_name):
-            row["存储位置"] = f"已归档至档案库（关联:{skill_name}）"
-            row["备注说明"] = f"关联建档记录ID={entry.get('id')}，存储介质:{storage_medium}"
-            affected.append(int(row.get("id", 0)))
-
-    return {
-        "ok": True,
-        "message": f"技艺建档联动：已更新 {len(affected)} 条数字化采集关联状态",
-        "affected_entity": "digitization",
-        "affected_ids": affected,
-    }
+    return apply_archive_verification(entry, ctx or {})
 
 
-def flow_grant_to_donation(entry: dict[str, Any]) -> dict[str, Any]:
+def flow_grant_to_donation(
+    entry: dict[str, Any], ctx: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Flow 5: 扶贫申报拨付后，自动更新社会捐赠的关联记录。
 
     当扶持申报状态变为「已拨付」时：
@@ -233,7 +231,9 @@ def flow_grant_to_donation(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def flow_patrol_to_site_protection(entry: dict[str, Any]) -> dict[str, Any]:
+def flow_patrol_to_site_protection(
+    entry: dict[str, Any], ctx: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Flow 6: 巡查记录签认后，联动保护区域的复查状态。
 
     当巡查记录状态变为「已签认」时：

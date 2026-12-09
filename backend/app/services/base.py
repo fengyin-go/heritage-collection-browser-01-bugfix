@@ -61,8 +61,16 @@ class BaseModuleService:
                     if expected.casefold() in str(row.get(field, "")).casefold()
                 ]
         if keyword and self.LIST_FIELDS:
-            field = self.LIST_FIELDS[0]
-            rows = [row for row in rows if keyword.casefold() in str(row.get(field, "")).casefold()]
+            needle = keyword.casefold()
+            # 关键字在本模块所有展示字段中做 OR 子串匹配（仅用于检索；
+            # 跨模块关联绝不使用名称模糊匹配，关联一律走稳定编号）。
+            rows = [
+                row for row in rows
+                if any(
+                    needle in str(row.get(field, "")).casefold()
+                    for field in self.LIST_FIELDS
+                )
+            ]
         if status:
             rows = [row for row in rows if row.get("status") == status]
         total = len(rows)
@@ -88,30 +96,49 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        """执行动作，完成后自动触发已注册的跨模块数据流钩子。"""
+    def run_action(
+        self, entry_id: int, action: str, payload: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
+        """执行动作；兼容旧调用方，只返回 (entry, message)。"""
+        entry, message, _cross_results, _ok = self.run_action_detailed(
+            entry_id, action, payload
+        )
+        return entry, message
+
+    def run_action_detailed(
+        self, entry_id: int, action: str, payload: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str, list[dict[str, Any]], bool]:
+        """执行动作，完成后只触发一次已注册的跨模块钩子。
+
+        返回 (entry, message, cross_results, ok)。
+        路由层不得再次调用钩子——旧实现里服务与路由各触发一次，会造成联动重复执行。
+        """
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
-            return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
+            return None, f"{self.ENTITY} {entry_id} 不存在或已归档", [], False
         target = self.ACTION_RULES.get(action)
         if target is None:
-            return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
+            return entry, f"动作「{action}」不属于{self.MODULE}可执行范围", [], False
         old_status = entry["status"]
         entry["status"] = target
         entry["pending"] = target != self.STATUS_ORDER[-1]
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
 
         # ---- 跨模块数据流触发 ----
-        # 只有状态真正变更时才触发钩子，避免重复触发
+        # 只有状态真正变更时才触发钩子，避免重复触发；
+        # 钩子统一收到 (entry, payload)，不需要选择参数的钩子可忽略第二个参数。
+        cross_results: list[dict[str, Any]] = []
         if old_status != target:
             hooks = self.get_cross_hooks(self.MODULE, action)
             for handler in hooks:
                 try:
-                    handler(entry)
-                except Exception:
-                    pass  # 跨模块钩子异常不应阻断主流程
+                    result = handler(entry, payload or {})
+                    if isinstance(result, dict):
+                        cross_results.append(result)
+                except Exception as exc:  # 跨模块钩子异常不应阻断主流程，但要带回结果
+                    cross_results.append({"ok": False, "message": f"跨模块联动异常: {exc}"})
 
-        return entry, f"{self.ENTITY}已{action}"
+        return entry, f"{self.ENTITY}已{action}", cross_results, True
 
     def domain_snapshot(self) -> dict[str, Any]:
         """返回本模块的状态统计与业务对象，供其他模块读取。"""

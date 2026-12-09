@@ -13,7 +13,6 @@ from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
-from app.services.base import BaseModuleService
 from app.services.data_flow import data_flow_service
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
@@ -99,25 +98,21 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    action = payload.action.strip()
+    payload_dict = payload.model_dump(exclude_none=True)
 
-    # 检查并返回触发的跨模块数据流结果
-    cross_flow_results: list[dict[str, Any]] = []
-    hooks = BaseModuleService.get_cross_hooks(module, payload.action.strip())
-    if entry is not None and hooks:
-        for hook in hooks:
-            try:
-                result = hook(entry)
-                if isinstance(result, dict):
-                    cross_flow_results.append(result)
-            except Exception:
-                pass
+    # 钩子只在服务层 run_action_detailed 内触发一次；
+    # 路由层不再重复调用，避免一笔归档把联动执行两遍、关联登记重复。
+    entry, message, cross_flow_results, ok = service.run_action_detailed(
+        entry_id, action, payload_dict
+    )
 
-    result = ActionResult(ok=entry is not None, message=message, entry=entry)
-    if cross_flow_results:
-        result.entry = result.entry or {}
-        result.entry["_cross_flows"] = cross_flow_results
-    return result
+    return ActionResult(
+        ok=ok,
+        message=message,
+        entry=entry,
+        cross_flows=cross_flow_results,
+    )
 
 
 # ── 跨模块数据流专用端点 ────────────────────────────────────────

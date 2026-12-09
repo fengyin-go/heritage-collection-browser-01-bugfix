@@ -26,6 +26,19 @@ export default defineConfig({
       },
     },
   },
+  // 生产构建（npm run build && npm run preview）同样把 /api 代理到后端，
+  // 便于用 Chromium 核验构建产物页面。
+  preview: {
+    host: '127.0.0.1',
+    port: 4173,
+    strictPort: false,
+    proxy: {
+      '/api': {
+        target: proxyTarget,
+        changeOrigin: true,
+      },
+    },
+  },
   build: {
     outDir: 'dist',
     sourcemap: false,

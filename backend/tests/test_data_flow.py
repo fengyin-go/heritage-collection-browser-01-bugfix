@@ -123,23 +123,60 @@ class TestFlow3ExhibitionToMediaCoverage:
 
 
 class TestFlow4SkillArchiveToDigitization:
-    """Flow 4: 技艺建档归档 → 数字化采集关联状态更新。"""
+    """Flow 4: 技艺建档归档核对 → 按编号精确更新所选数字化采集单。"""
 
     def test_skill_archive_update_digitization_status(self):
-        """技艺建档归档后更新关联数字化采集记录。"""
-        entry = {"技艺名称": "苏绣双面绣技法", "记录形式": "高清视频", "存储介质": "NAS存储阵列", "id": 1}
-        result = flow_skill_archive_to_digitization(entry)
+        """携带显式采集编号时，归档核对成功并登记关联。"""
+        entry = store.find("skill_archive", 1)  # AR-01 苏绣双面绣技法
+        assert entry is not None
+        result = flow_skill_archive_to_digitization(
+            entry, {"collection_no": "G-01", "archive_no": entry.get("建档编号")}
+        )
         assert result["ok"] is True
         assert result["affected_entity"] == "digitization"
+        assert result["archive_no"] == "AR-01"
+        assert result["collection_codes"] == ["G-01"]
+        assert result["created_links"] == 1
 
     def test_digitization_storage_path_updated(self):
-        """数字化采集的存储位置被更新。"""
-        entry = {"技艺名称": "龙泉青瓷釉料配方", "记录形式": "文字文档", "存储介质": "云存储", "id": 2}
-        result = flow_skill_archive_to_digitization(entry)
-        if result["affected_ids"]:
-            digit_row = store.find("digitization", result["affected_ids"][0])
-            assert digit_row is not None
-            assert "已归档" in str(digit_row.get("存储位置", ""))
+        """所选采集的存储位置被精确写入原建档号与采集编号。"""
+        entry = store.find("skill_archive", 2)  # AR-02 龙泉青瓷釉料配方
+        result = flow_skill_archive_to_digitization(
+            entry, {"collection_id": 2}
+        )
+        assert result["ok"] is True
+        digit_row = store.find("digitization", result["affected_ids"][0])
+        assert digit_row is not None
+        assert "已归档" in str(digit_row.get("存储位置", ""))
+        assert "AR-02" in str(digit_row.get("存储位置", ""))
+        assert digit_row.get("原建档编号") == "AR-02"
+
+    def test_fuzzy_same_prefix_sibling_not_affected(self):
+        """同前缀、名称仅末尾多“续页”的另一张采集单不得被串单改写。"""
+        ar71 = store.find("skill_archive", 7)  # AR-71 潮阳英歌舞…采集
+        g11 = store.find("digitization", 6)    # G-11 原采集
+        g12 = store.find("digitization", 7)    # G-12 …续页
+        assert ar71 and g11 and g12
+        g12_before = dict(g12)
+
+        result = flow_skill_archive_to_digitization(ar71, {"collection_no": "G-11"})
+        assert result["ok"] is True
+        assert result["affected_ids"] == [6]
+
+        g11_after = store.find("digitization", 6)
+        g12_after = store.find("digitization", 7)
+        assert "AR-71" in g11_after["存储位置"] and "G-11" in g11_after["存储位置"]
+        # 续页单保持原状
+        assert g12_after["存储位置"] == g12_before["存储位置"]
+        assert g12_after.get("原建档编号") == ""
+
+    def test_missing_selection_rejected(self):
+        """没有显式选择采集单、档案也未登记关联编号时，不再模糊匹配，直接要求选单。"""
+        entry = store.find("skill_archive", 6)  # AR-06 未登记关联采集
+        assert entry is not None and not entry.get("关联采集编号")
+        result = flow_skill_archive_to_digitization(entry, {})
+        assert result["ok"] is False
+        assert "选择" in result["message"]
 
 
 class TestFlow5GrantToDonation:

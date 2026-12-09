@@ -71,6 +71,42 @@ npm run dev
 | 社会捐赠 | `donation` | 捐赠记录 | 捐赠方、捐赠内容、评估价值 |
 | 巡查记录 | `patrol_log` | 巡查记录 | 巡查区域、巡查项目、巡查日期 |
 
+## 技艺建档 ↔ 数字化采集 归档关联（串单修复）
+
+旧版 Flow 4 按「技艺名称 ↔ 采集对象」做子串模糊匹配，同前缀且名称仅末尾多
+「续页」的另一张采集单会被同一笔归档同时改写存储位置。现改为**稳定编号精确关联**：
+
+- 技艺建档记录带 `建档编号`（原建档号，如 `AR-81`），数字化采集单带 `采集编号`
+  （采集原编号，如 `G-7`、`G-8`）；未显式填写时后端按主键兜底 `AR-<id>`/`G-<id>`。
+- 技艺建档点击「审核归档」会弹出**归档核对**弹窗，必须显式选择本笔归档对应的那一张
+  采集单；动作请求体扩展为 `POST /api/skill_archive/{id}/actions` 携带
+  `collection_no` / `collection_id`（也支持 `collection_codes` 多单）。
+- 关联登记在 `app/services/archive_link.py` 的线程安全注册表中，唯一键为
+  `(archive_id, collection_id)`：同一原建档号重试只记一次（`created_links=0`、
+  `reused_links=1`），并发两笔归档各自只写本笔所选采集，另一笔保持原状。
+- 内容核对闸门：采集单 `资料核对 != 已核准`（如只校对标题的录音 G-8「待整理」）时，
+  归档在状态流转前被拦截，不会写入「已归档至档案库」位置。可先归档已核准照片
+  （AR-81 → G-7 照片先行，档案状态显示「部分入档（待补：G-8）」），也可让原档保持
+  待补、等 G-8「完成内容核对」后按同一 AR-81 原号继续关联；G-7 不二次归档。
+- 对账与借阅接口：`GET /api/archive-links`（可按 `archive_no`/`collection_no` 过滤）、
+  `GET /api/archive-links/borrowable?only_available=true`（只返回已核准且建档已归档的
+  真实可借资料；未核对录音与同名开头的其它档 AR-82/G-9 不参与）。
+- 两个工作台页面都有「归档关联核对」面板，归档列表的 `建档编号/归档范围` 与采集工作台的
+  `采集编号/原建档编号/存储位置` 逐行对得上。
+- 种子数据已内置验收剧本：AR-71/AR-72 与同前缀续页对 G-11/G-12（并发+700ms 延迟），
+  AR-81 + G-7（已核准照片）+ G-8（待整理录音），以及同名开头的 AR-82 + G-9。
+
+Chromium 全场景核验脚本（Playwright + 系统 Chromium，含 700ms 延迟路由、双入口并发、
+丢答复重试与 AR-81 完整剧本，36 项断言）：
+
+```bash
+# 先启动后端(8000)与前端(5173)，再：
+/opt/s11-browser/bin/python /workspace/e2e/archive_scenario.py
+```
+
+后端回归：`cd backend && .venv/bin/python -m pytest tests/ -q`（含
+`tests/test_archive_link.py` 并发、幂等、核对闸门与 HTTP 契约）。
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。
